@@ -1,0 +1,29 @@
+{
+	"get_time": {
+		"name": "Get Current Time",
+		"description": "Retrieve the current local time.",
+		"scenarios": [
+			"You've just woken up and want to know how late it is.",
+			"You're about to leave for an appointment and need to check the time.",
+			"You're curious what time it is right now."
+		]
+	},
+	"status": {
+		"name": "Get System Status",
+		"description": "Retrieve the system status.",
+		"scenarios": [
+			"You want to check if everything is running normally on your machine.",
+			"Something feels slow and you want to see what's going on.",
+			"You're doing a quick health check on your system."
+		]
+	},
+	"web_search": {
+		"name": "Search Web",
+		"description": "Search the web for a request.",
+		"scenarios": [
+			"You've heard about a news story and want to find out more.",
+			"You need to look up how to do something you've forgotten.",
+			"You want to find information about a product you're considering buying."
+		]
+	}
+}
