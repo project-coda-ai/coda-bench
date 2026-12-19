@@ -4,7 +4,6 @@ import random
 from faster_whisper import WhisperModel
 import speech_recognition as sr
 import tempfile
-import time
 import datetime
 from enum import Enum, auto
 
@@ -15,9 +14,33 @@ class AppState(Enum):
     PREVIEW_DATASET = auto()
     EVALUATE_CLASSIFIER = auto()
     QUIT = auto()
+    
+def load_whisper_model():
+    attempts = [
+        ("turbo", "cuda", "float16"),
+        ("small", "cpu", "int8"),
+        ("base", "cpu", "int8")
+    ]
+
+    for name, device, compute_type in attempts:
+        try:
+            print(f"Loading Whisper {name} on {device}...")
+
+            model = WhisperModel(
+                name,
+                device=device,
+                compute_type=compute_type
+            )
+
+            return model
+
+        except Exception as error:
+            print(f"Failed to load {name}: {error}")
+
+    raise RuntimeError("Unable to load a Whisper model.")
 
 # Load once (turbo model, matching C.O.D.A)
-model = WhisperModel("turbo", device="cuda", compute_type="float16")
+model = load_whisper_model()
 
 version = "0.1.0"
 current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -62,7 +85,7 @@ def load_menu(last_picked: str | None):
 
 def record_intent(last_picked:str | None):
     global used_scenarios
-    with open("intents.json", "r") as intents_file:
+    with open("intents.json", "r", encoding="utf-8") as intents_file:
         intents = json.load(intents_file)
         
     intent_keys = []
@@ -219,6 +242,8 @@ def main():
                 state = AppState.MAIN_MENU
 
     print("Exiting...")
+    
+
 
 
 main()
