@@ -53,6 +53,8 @@ def load_menu(last_picked: str | None):
 
     while True:
         print(f"----------------<C.O.D.A Bench v{version}>----------------")
+        print(f"Session recordings: {len(used_scenarios)}")
+        print()
         print("[1] Select intent to record")
         print("[2] Continue recording")
         print("[3] Preview dataset")
@@ -122,8 +124,8 @@ def record_intent(last_picked:str | None):
     while True:
         choice = input("[1] Save  [2] Delete and try again: ")
         if choice == "1":
-            used_scenarios.append(scenario)
             save_recording(selected_key, response, scenario)
+            used_scenarios.append(scenario)
             print("Saved!")
             return AppState.INTENT_MENU, selected_key
         elif choice == "2":
@@ -159,6 +161,8 @@ def intent_menu(last_picked: str | None):
     clear_screen()
     while True:
         print(f"----------------<C.O.D.A Bench v{version}>----------------")
+        print(f"Session recordings: {len(used_scenarios)}")
+        print()
         print("[Q] Record another variation of this intent")
         print("[W] Delete your last recording")
         print("[E] Choose another intent from the list")
@@ -242,8 +246,6 @@ def main():
                 state = AppState.MAIN_MENU
 
     print("Exiting...")
-    
-
 
 
 main()
