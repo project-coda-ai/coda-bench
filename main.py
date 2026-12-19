@@ -4,6 +4,8 @@ import random
 from faster_whisper import WhisperModel
 import speech_recognition as sr
 import tempfile
+import time
+import datetime
 from enum import Enum, auto
 
 class AppState(Enum):
@@ -18,6 +20,8 @@ class AppState(Enum):
 model = WhisperModel("turbo", device="cuda", compute_type="float16")
 
 version = "0.1.0"
+current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+transcription_file_name = f"transcription_data_{current_datetime}.json"
 
 used_scenarios = []
 
@@ -96,6 +100,7 @@ def record_intent(last_picked:str | None):
         choice = input("[1] Save  [2] Delete and try again: ")
         if choice == "1":
             used_scenarios.append(scenario)
+            save_recording(selected_key, response, scenario)
             print("Saved!")
             return AppState.INTENT_MENU, selected_key
         elif choice == "2":
@@ -103,7 +108,29 @@ def record_intent(last_picked:str | None):
             print(f"You said: {response}")
         else:
             print("Invalid, pick 1 or 2.")
+            
 
+def save_recording(intent:str, response:str, scenario:str):
+    fname = transcription_file_name
+    # create json structure
+    recording = {
+        "intent": intent,
+        "response": response.strip(),
+        "scenario": scenario
+    }
+    # create each session, but don't create one each run
+    if os.path.exists(fname):
+        #read existing filename and append new data
+        with open(fname, "r") as f:
+            loaded = json.load(f)
+        loaded.append(recording)
+    else:
+        #create new json
+        loaded = [recording]
+        
+    #overwrite/create a new file
+    with open (fname, "w") as f:
+        json.dump(loaded, f, indent=4)
 
 def intent_menu(last_picked: str | None):
     clear_screen()
@@ -121,7 +148,7 @@ def intent_menu(last_picked: str | None):
                 return AppState.RECORD_INTENT, last_picked
 
             case "w":
-                print("Not implemented yet.")
+                print(f"Not implemented yet. Please manually remove it from the transcription file named: {transcription_file_name}")
 
             case "e":
                 return AppState.RECORD_INTENT, None
