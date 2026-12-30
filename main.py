@@ -6,6 +6,13 @@ import speech_recognition as sr
 import tempfile
 import datetime
 from enum import Enum, auto
+import glob
+from pathlib import Path
+import requests
+import time
+import subprocess
+import venv
+import atexit
 
 class AppState(Enum):
     MAIN_MENU = auto()
@@ -39,8 +46,8 @@ def load_whisper_model():
 
     raise RuntimeError("Unable to load a Whisper model.")
 
-# Load once (turbo model, matching C.O.D.A)
-model = load_whisper_model()
+# Load Whisper only when recording is requested
+model = None
 
 version = "0.1.0"
 current_datetime = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -134,9 +141,8 @@ def record_intent(last_picked:str | None):
         else:
             print("Invalid, pick 1 or 2.")
             
-
 def save_recording(intent:str, response:str, scenario:str):
-    fname = transcription_file_name
+    fname = Path("datasets") / transcription_file_name
     # create json structure
     recording = {
         "intent": intent,
@@ -185,44 +191,241 @@ def intent_menu(last_picked: str | None):
 
             case _:
                 print("Invalid entry, please pick Q, W, E or X.")
-                
-    
+                    
 def create_json_file(file_name:str):
     #create a file based on a passed in string
     with open(file_name, "w") as outfile:
         json.dump("data to be dumped", outfile)
         
+def create_datasets_folder(folder_name:str):
+    dataset_dir = Path(folder_name)
+    dataset_dir.mkdir(exist_ok=True)
+        
 def start_stt():
+    global model
+
+    # Load Whisper if it hasn't already been loaded
+    if model is None:
+        model = load_whisper_model()
+
     # Capture audio
     recognizer = sr.Recognizer()
     mic = sr.Microphone()
+
     while True:
         print("Listening...")
+
         with mic as source:
             recognizer.adjust_for_ambient_noise(source)
             audio = recognizer.listen(source)
 
             # Convert to wav for Whisper
-            wav_data = audio.get_wav_data(convert_rate=16000, convert_width=2)
-            
-            #save it temporarily
-            temp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+            wav_data = audio.get_wav_data(
+                convert_rate=16000,
+                convert_width=2
+            )
+
+            # Save temporarily
+            temp = tempfile.NamedTemporaryFile(
+                suffix=".wav",
+                delete=False
+            )
             temp.write(wav_data)
             temp.close()
-            
-            # transcribe it
+
+            # Transcribe audio
             segments, info = model.transcribe(temp.name)
             text = " ".join(segment.text for segment in segments)
-            
+
             os.unlink(temp.name)
-            
+
             return text
         
 def clear_screen():
     os.system("cls" if os.name == "nt" else "clear")
 
+def select_dataset() -> Path | None:
+    files = list(Path("datasets").glob("*.json"))
+
+    for i, file in enumerate(files, start=1):
+        print(f"[{i}] {file.name}")
+
+    if len(files) > 0:
+        while True:
+            chosen_set = input(
+                "Please enter the number of the dataset to evaluate: "
+            ).strip()
+
+            try:
+                selected = int(chosen_set)
+
+                if 1 <= selected <= len(files):
+                    return files[selected - 1]
+
+                print("Dataset number out of range. Try again...")
+
+            except ValueError:
+                print("That's not a valid dataset. Try again...")
+    else:
+        print("No datasets found, please check folder...")
+        return None
+            
+# Arbiter configuration (override with environment variables if needed)
+ARBITER_URL = "http://localhost:8000"
+ARBITER_DEVICE = os.getenv("ARBITER_DEVICE", "cpu")
+ARBITER_PROCESS = None
+
+
+def arbiter_health():
+    try:
+        response = requests.get(f"{ARBITER_URL}/health", timeout=2)
+        response.raise_for_status()
+        data = response.json()
+        return data if isinstance(data, dict) else None
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def stop_arbiter():
+    global ARBITER_PROCESS
+    if ARBITER_PROCESS is not None and ARBITER_PROCESS.poll() is None:
+        ARBITER_PROCESS.terminate()
+        try:
+            ARBITER_PROCESS.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            ARBITER_PROCESS.kill()
+            ARBITER_PROCESS.wait()
+    ARBITER_PROCESS = None
+
+
+atexit.register(stop_arbiter)
+
+
+def prepare_arbiter():
+    override = os.getenv("ARBITER_EXECUTABLE")
+    if override:
+        return override
+
+    root = Path.home() / "arbiter-coda-bench"
+    root.mkdir(parents=True, exist_ok=True)
+    env_dir = root / ".venv"
+    bin_dir = env_dir / ("Scripts" if os.name == "nt" else "bin")
+    python = bin_dir / ("python.exe" if os.name == "nt" else "python")
+    executable = bin_dir / ("arbiter.exe" if os.name == "nt" else "arbiter")
+
+    if not python.is_file():
+        print(f"Creating Arbiter environment: {env_dir}")
+        venv.EnvBuilder(with_pip=True).create(env_dir)
+
+    if not executable.is_file():
+        print("Installing Arbiter (first run only)...")
+        subprocess.run(
+            [str(python), "-m", "pip", "install", "spectral-arbiter[serve]"],
+            check=True,
+        )
+
+    if not executable.is_file():
+        raise RuntimeError("Arbiter executable missing after installation.")
+    return str(executable)
+
+
+def ensure_arbiter_running():
+    global ARBITER_PROCESS
+    health = arbiter_health()
+    if health is not None and health.get("loaded") is True:
+        print("Arbiter is already running.")
+        return True
+
+    if health is None and (ARBITER_PROCESS is None or ARBITER_PROCESS.poll() is not None):
+        try:
+            command = prepare_arbiter()
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+            print(f"Unable to prepare Arbiter: {error}")
+            return False
+        print(f"Starting Arbiter on {ARBITER_DEVICE}...")
+        try:
+            ARBITER_PROCESS = subprocess.Popen(
+                [command, "serve", "--port", "8000", "--device", ARBITER_DEVICE],
+                creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == "nt" else 0,
+            )
+        except OSError as error:
+            print(f"Unable to launch Arbiter: {error}")
+            return False
+
+    print("Waiting for Arbiter to load...")
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        health = arbiter_health()
+        if health is not None and health.get("loaded") is True:
+            print("Arbiter is ready.")
+            return True
+        if ARBITER_PROCESS is not None and ARBITER_PROCESS.poll() is not None:
+            print(f"Arbiter exited with code {ARBITER_PROCESS.returncode}.")
+            return False
+        time.sleep(1)
+    print("Arbiter did not become ready within 600 seconds.")
+    stop_arbiter()
+    return False
+
+
+def evalute_dataset(dataset:Path):
+    clear_screen()
+    with open(dataset, "r", encoding="utf-8") as f:
+        recordings = json.load(f)
+        print(f"Loaded {len(recordings)} recordings.")
+        
+        criteria = load_criteria()
+        url = f"{ARBITER_URL}/decide"
+
+        for recording in recordings[:10]:
+            payload = {
+                "context": recording["response"],
+                "instruction": "Identify the user's intended command",
+                "question_type": "choice",
+                "criteria": criteria
+            }
+            # Measure request and response time
+            start = time.perf_counter()
+            try:
+                r = requests.post(url, json=payload, timeout=180)
+                r.raise_for_status()
+                result = r.json()
+            except (requests.RequestException, ValueError) as error:
+                print(f"Arbiter request failed: {error}")
+                return
+            latency = (time.perf_counter() - start) * 1000
+
+            print(f"Transcription: {recording['response']}")
+            print(f"Expected: {recording['intent']}")
+            print(f"Predicted: {result['selected_key']}")
+            print(f"Confidence: {result['confidence']:.2%}")
+            print(f"Latency: {latency:.2f} ms")
+            print()
+
+def load_criteria():
+    with open("intents.json", "r", encoding="utf-8") as f:
+        intents = json.load(f)
+
+    criteria = {}
+
+    # Iterate through intents
+    for key, value in intents.items():
+        # Add each intent key and its description to criteria
+        criteria[key] = value["description"]
+    print(f"Loaded {len(criteria)} intent criteria.")
+    return criteria
+
+def classify_speech():
+    #todo:
+    # -let user select dataset
+    dataset = select_dataset()
+    # - load it and do evaluation through arbiter
+    if dataset and ensure_arbiter_running():
+        evalute_dataset(dataset)
+    input("Press any key to continue...")
     
 def main():
+    create_datasets_folder("datasets")
     state = AppState.MAIN_MENU
     last_picked = None
 
@@ -243,6 +446,7 @@ def main():
 
             case AppState.EVALUATE_CLASSIFIER:
                 print("Starting classifier evaluation...")
+                classify_speech()
                 state = AppState.MAIN_MENU
 
     print("Exiting...")

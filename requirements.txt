@@ -1,0 +1,6 @@
+faster-whisper==1.2.1
+SpeechRecognition==3.19.0
+PyAudio==0.2.14
+requests==2.34.2
+
+# main.py installs spectral-arbiter[serve] separately in ~/arbiter-coda-bench/.venv.
